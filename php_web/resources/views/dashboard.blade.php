@@ -130,12 +130,17 @@
             </thead>
             <tbody>
                 @forelse($records as $record)
+                    @php
+                        // Распаковываем JSON из колонки payload
+                        $data = json_decode($record->payload);
+                    @endphp
                     <tr class="table-row-anim">
                         <td>#{{ $record->id }}</td>
-                        <td>{{ number_format($record->latitude, 4) }}</td>
-                        <td>{{ number_format($record->longitude, 4) }}</td>
+                        {{-- Берем данные из распакованного $data --}}
+                        <td>{{ number_format($data->latitude ?? 0, 4) }}</td>
+                        <td>{{ number_format($data->longitude ?? 0, 4) }}</td>
                         <td>
-                            @if(strtolower(trim($record->visibility)) == 'daylight')
+                            @if(isset($data->visibility) && strtolower(trim($data->visibility)) == 'daylight')
                                 <span class="status-badge status-day">День</span>
                             @else
                                 <span class="status-badge status-night">Ночь/Тень</span>

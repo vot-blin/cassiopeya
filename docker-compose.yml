@@ -1,7 +1,5 @@
-version: '3.8'
-
 services:
-  # --- Бэкенд (База данных) ---
+  # --- База данных (PostgreSQL) ---
   db:
     image: postgres:15-alpine
     container_name: iss_db
@@ -13,31 +11,80 @@ services:
       - "5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
 
+  # --- Кэш (Redis) ---
   redis:
     image: redis:7-alpine
     container_name: iss_redis
     ports:
       - "6379:6379"
 
+  # --- Бэкенд (Rust) ---
+  rust_app:
+    build: 
+      context: ./services/rust-iss
+      dockerfile: Dockerfile
+    container_name: iss_rust
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
+    environment:
+      DATABASE_URL: postgres://postgres:password@db:5432/iss_data
+      REDIS_URL: redis://redis:6379
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+  proxy: 
+    image: nginx:alpine
+    container_name: iss_proxy
+    ports:
+      - "3000:80" # Теперь 3000 порт слушает Nginx и фильтрует трафик
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      - rust_app
+
   # --- Фронтенд (Laravel) ---
   web:
-    image: bitnami/laravel:latest
+    image: serversideup/php:8.4-cli
     container_name: iss_web
+    
+    # Работаем от root, чтобы не было проблем с правами на файлы в dev-режиме
     user: root
+    
+    # Явно указываем рабочую папку
+    working_dir: /app
+    
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
     ports:
       - "8000:8000"
     environment:
+      DB_CONNECTION: pgsql
       DB_HOST: db
+      DB_PORT: 5432
       DB_DATABASE: iss_data
       DB_USERNAME: postgres
       DB_PASSWORD: password
-      RUST_API_URL: http://host.docker.internal:3000
+      RUST_API_URL: http://proxy:80
     volumes:
       - ./php_web:/app
     depends_on:
-      - db
-    command: /bin/sh -c "sleep infinity" 
+      db:
+        condition: service_healthy
+      rust_app:
+        condition: service_started
+    
+    command: >
+      sh -c "composer install && php artisan key:generate && php artisan migrate --force && php artisan serve --host=0.0.0.0 --port=8000"
 
 volumes:
   pg_data:
